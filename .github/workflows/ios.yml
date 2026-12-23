@@ -1,0 +1,60 @@
+# RotaCerta iOS — gerar IPA sem assinatura (runner macOS do GitHub).
+# Este é o ÚNICO workflow do repo. Se o GitHub sugeriu/criou outro
+# ("Build and Test default scheme..."), apague ele: o projeto é gerado
+# por XcodeGen a partir de project.yml, não existe .xcodeproj na raiz
+# antes deste workflow rodar.
+# Repo público: minutos macOS grátis. Repo privado: cota menor.
+name: RotaCerta iOS - gerar IPA
+on:
+  workflow_dispatch:
+  push:
+    paths: ["App/**", "Sources/**", "Tests/**", "Package.swift",
+            "project.yml", ".github/workflows/ios.yml"]
+# Um run por vez: push novo cancela o anterior ainda na fila
+# (lição dos runs #10 e do cancelado: fila cheia só confunde).
+concurrency:
+  group: rotacerta-ios-ipa
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Conferir estrutura (arquivos na raiz do repo)
+        run: |
+          ls -la
+          test -f project.yml || { echo "ERRO: project.yml nao esta na raiz. Suba o CONTEUDO do zip na raiz do repo, sem pasta rotacerta-ios/ por fora."; exit 1; }
+          test -d App && test -d Sources
+      - name: Testes do núcleo
+        run: swift test
+      - name: Gerar projeto Xcode (XcodeGen)
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -list -project RotaCerta.xcodeproj
+      - name: Compilar IPA sem assinatura
+        run: |
+          xcodebuild -project RotaCerta.xcodeproj -scheme RotaCerta \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build
+      - name: Empacotar 1.0.0-rotacerta-unsigned.ipa
+        run: |
+          APP=$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name 'RotaCerta.app' | head -1)
+          test -n "$APP"
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          cd build && zip -r 1.0.0-rotacerta-unsigned.ipa Payload
+      - name: Publicar IPA como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: 1.0.0-rotacerta-unsigned-ipa
+          path: build/1.0.0-rotacerta-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+      # O SideStore assina este IPA no iPhone com o Apple ID grátis
+      # DELE (7 dias, renovar no aparelho). Nunca colocar
+      # senha/certificado em segredo/repo/chat.
